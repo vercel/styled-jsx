@@ -341,7 +341,7 @@ Please keep in mind that constants defined outside of the component scope are tr
 
 ## Server-Side Rendering
 
-`styled-jsx` v5 introduced `StyledRegistry` component and `useStyleRegistry` hook to let you scope styles rendering in each SSR render to keep concurrent-safe.
+Create a separate style registry for each request. Render the app inside its `<StyleRegistry>` provider, then read the collected styles when rendering the document head.
 
 - `registry.styles()` will return the array of react components for style tags.
 - `registry.flush()` can clean the existing styles in the registry, it's optional for SSR when you have a standalone registry for each SSR render.
@@ -351,53 +351,33 @@ Please keep in mind that constants defined outside of the component scope are tr
 ```jsx
 import React from 'react'
 import ReactDOM from 'react-dom/server'
-import { StyleRegistry, useStyleRegistry } from 'styled-jsx'
+import { StyleRegistry, createStyleRegistry } from 'styled-jsx'
 import App from './app'
 
-function Styles() {
-  const registry = useStyleRegistry()
-  const styles = registry.styles()
-  return <>{styles}</>
-}
-
 export default (req, res) => {
-  const app = ReactDOM.renderToString(<App />)
-  const html = ReactDOM.renderToStaticMarkup(
-    <StyleRegistry>
-      <html>
-        <head>
-          <Styles />
-        </head>
-        <body>
-          <div id="root" dangerouslySetInnerHTML={{ __html: app }} />
-        </body>
-      </html>
+  const registry = createStyleRegistry()
+  const app = ReactDOM.renderToString(
+    <StyleRegistry registry={registry}>
+      <App />
     </StyleRegistry>
+  )
+  const html = ReactDOM.renderToStaticMarkup(
+    <html>
+      <head>{registry.styles()}</head>
+      <body>
+        <div id="root" dangerouslySetInnerHTML={{ __html: app }} />
+      </body>
+    </html>
   )
   res.end('<!doctype html>' + html)
 }
 ```
 
-There's also a new API `createStyleRegistry` that is introduced when you have to create a registry manually. In this way you can operate the registry yourself to extract the rendered styles (`registry.styles()`) or flush them out (`registry.flush()`).
-
-```js
-const registry = createStyleRegistry()
-const styles = registry.styles() // access styles
-
-function Page() {
-  return (
-    <StyleRegistry registry={registry}>
-      <App />
-    </StyleRegistry>
-  )
-}
-```
+Components inside the provider can also access the same registry with `useStyleRegistry()`.
 
 By default `<StyleRegistry />` will use the `registry` from root top `StyleRegistry`, which means there's only one `registry` in the react tree.
 
-It's **paramount** that you use one of these two functions so that
-the generated styles can be diffed when the client loads and
-duplicate styles are avoided.
+Including the collected style tags in the HTML lets styled-jsx reuse them when the client loads instead of inserting duplicates.
 
 ### Content Security Policy
 
