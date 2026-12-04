@@ -33,9 +33,28 @@ export const addClassName = (path, jsxId) => {
       if (t.isObjectExpression(node.argument)) {
         const properties = node.argument.properties
 
-        const index = properties.findIndex(
-          property => property.key.name === 'className'
-        )
+        if (
+          properties.some(
+            property => property.computed && !t.isStringLiteral(property.key)
+          )
+        ) {
+          // The key is only known at runtime. Evaluate the spread once, in place.
+          const props = path.scope.generateDeclaredUidIdentifier('props')
+          attr
+            .get('argument')
+            .replaceWith(t.assignmentExpression('=', props, node.argument))
+          spreads.push(t.memberExpression(props, t.identifier('className')))
+          continue
+        }
+
+        const index = properties
+          .map(
+            property =>
+              t.isObjectProperty(property) &&
+              (t.isIdentifier(property.key, { name: 'className' }) ||
+                t.isStringLiteral(property.key, { value: 'className' }))
+          )
+          .lastIndexOf(true)
 
         if (~index) {
           className = attr.get('argument').get(`properties.${index}`)
