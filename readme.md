@@ -687,6 +687,8 @@ button {
 
 The CSS comment option will override the one in the webpack configuration only for this specific file.
 
+If Sass runs before `styled-jsx/webpack`, use a comment such as `/*! @styled-jsx=global */` in your SCSS file. The `!` tells Sass to keep the comment in compressed output so the loader can read it.
+
 ##### Next.js
 
 Example of `next.config.js` to integrate `styled-jsx/webpack`:
