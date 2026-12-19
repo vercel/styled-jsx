@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useRef } from 'react'
+import hashString from 'string-hash'
 import { useStyleRegistry, createStyleRegistry } from './stylesheet-registry'
 import { computeId } from './lib/hash'
 
@@ -15,6 +16,11 @@ export default function JSXStyle(props) {
   // `registry` might not exist while server-side rendering
   if (!registry) {
     return null
+  }
+
+  // Bundlers can import CSS as plain strings without a compiled __hash.
+  if (props.id === undefined && typeof props.children === 'string') {
+    props = { ...props, id: `raw-${hashString(props.children)}` }
   }
 
   if (typeof window === 'undefined') {
