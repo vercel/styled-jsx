@@ -184,6 +184,24 @@ test('works with exported non-jsx style (CommonJS modules)', async t => {
   t.snapshot(code)
 })
 
+test('deduplicates global CSS strings without compiled ids by content', t => {
+  const registry = createStyleRegistry()
+  const first = 'body { color: red }'
+  const second = 'body { background: blue }'
+
+  ReactDOM.renderToString(
+    React.createElement(
+      StyleRegistry,
+      { registry },
+      React.createElement(JSXStyle, null, first),
+      React.createElement(JSXStyle, null, second),
+      React.createElement(JSXStyle, null, first)
+    )
+  )
+
+  t.deepEqual(registry.cssRules().map(([, css]) => css), [first, second])
+})
+
 test('sever rendering with hook api', t => {
   const registry = createStyleRegistry()
   function Head() {
