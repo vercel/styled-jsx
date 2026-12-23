@@ -18,6 +18,43 @@ const or = (a, b) => t.logicalExpression('||', a, b)
 
 const joinSpreads = spreads => spreads.reduce((acc, curr) => or(acc, curr))
 
+const isSimpleReference = node =>
+  t.isIdentifier(node) ||
+  (t.isMemberExpression(node) &&
+    !node.computed &&
+    isSimpleReference(node.object))
+
+const isGetter = property =>
+  t.isObjectMethod(property) && property.kind === 'get'
+
+const isStaticClassNameKey = property =>
+  (!property.computed && t.isIdentifier(property.key, { name: 'className' })) ||
+  t.isStringLiteral(property.key, { value: 'className' })
+
+const hasImpureFollowingAttribute = (attributes, startIndex, scope, value) =>
+  attributes.slice(startIndex).some(attr => {
+    const node = attr.node
+    if (t.isJSXAttribute(node)) {
+      return (
+        t.isJSXExpressionContainer(node.value) &&
+        !scope.isPure(node.value.expression, true)
+      )
+    }
+
+    if (t.isJSXSpreadAttribute(node)) {
+      if (
+        t.isIdentifier(node.argument) ||
+        t.isMemberExpression(node.argument)
+      ) {
+        return !isSimpleReference(value)
+      }
+
+      return !scope.isPure(node.argument, true)
+    }
+
+    return false
+  })
+
 export const hashString = str => String(_hashString(str))
 
 export const addClassName = (path, jsxId) => {
@@ -32,12 +69,69 @@ export const addClassName = (path, jsxId) => {
     if (t.isJSXSpreadAttribute(attr)) {
       if (t.isObjectExpression(node.argument)) {
         const properties = node.argument.properties
+        const hasGetter = properties.some(isGetter)
+        const evaluateSpreadInPlace = () => {
+          const props = path.scope.generateDeclaredUidIdentifier('props')
+          // Materialize getters once so spreading and reading _props.className do not re-invoke them.
+          const value = hasGetter
+            ? t.callExpression(
+                t.memberExpression(
+                  t.identifier('Object'),
+                  t.identifier('assign')
+                ),
+                [t.objectExpression([]), node.argument]
+              )
+            : node.argument
+          attr
+            .get('argument')
+            .replaceWith(t.assignmentExpression('=', props, value))
+          spreads.push(t.memberExpression(props, t.identifier('className')))
+        }
 
-        const index = properties.findIndex(
-          property => property.key.name === 'className'
-        )
+        const index = properties
+          .map(
+            property =>
+              (t.isObjectProperty(property) || isGetter(property)) &&
+              isStaticClassNameKey(property)
+          )
+          .lastIndexOf(true)
+
+        if (
+          properties.some(
+            property =>
+              t.isSpreadElement(property) ||
+              (property.computed && !t.isStringLiteral(property.key))
+          )
+        ) {
+          // The key is only known at runtime. Evaluate the spread once, in place.
+          evaluateSpreadInPlace()
+          if (~index) {
+            break
+          }
+          continue
+        }
 
         if (~index) {
+          const property = properties[index]
+          if (
+            isGetter(property) ||
+            properties
+              .slice(0, index)
+              .some(prev => isGetter(prev) && isStaticClassNameKey(prev)) ||
+            (!path.scope.isPure(property.value, true) &&
+              (index < properties.length - 1 ||
+                hasImpureFollowingAttribute(
+                  attributes,
+                  i + 1,
+                  path.scope,
+                  property.value
+                )))
+          ) {
+            // Preserve getter semantics and property evaluation order.
+            evaluateSpreadInPlace()
+            break
+          }
+
           className = attr.get('argument').get(`properties.${index}`)
 
           // Remove jsx spread attribute if there is only className property
