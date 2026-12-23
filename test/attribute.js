@@ -73,6 +73,95 @@ test('preserves object spread property names when adding the scoped class', asyn
   }
 })
 
+test('preserves sibling prop evaluation order for non-pure spread className values', async t => {
+  const { code } = await transformSource(
+    `export default function render() {
+      const labels = ['primary', 'Save']
+      const unquotedLabels = ['secondary', 'Cancel']
+      const computedLabels = ['tertiary', 'Delete']
+      const attrLabels = ['fourth', 'Apply']
+      const spreadLabels = ['unused', 'kept']
+      let state = 'init'
+      const read = () => state
+      const mutate = next => (state = next)
+      let cls = 'initial'
+      const getNone = () => undefined
+      const override = { className: 'override' }
+      return <div>
+        <button {...{ 'className': labels.shift(), title: labels.shift() }} />
+        <button {...{ className: unquotedLabels.shift(), title: unquotedLabels.shift() }} />
+        <button {...{ ['className']: computedLabels.shift(), title: computedLabels.shift() }} />
+        <button {...{ 'data-a': mutate('first'), className: read(), 'data-b': mutate('second') }} />
+        <button {...{ 'className': cls, title: (cls = 'mutated') }} />
+        <button {...{ 'className': attrLabels.shift() }} title={attrLabels.shift()} />
+        <button {...{ 'className': spreadLabels.shift() }} {...override} data-left={spreadLabels[0]} />
+        <button className="before" {...{ 'className': getNone(), title: 'none' }} />
+        <button {...{ 'className': 'initial', ...override }} />
+        <button {...{ 'className': 'pure', title: 'static' }} />
+        <style jsx>{'button { color: red }'}</style>
+      </div>
+    }`,
+    {
+      plugins: [
+        [plugin, { styleModule: '../src/style' }],
+        '@babel/plugin-transform-modules-commonjs'
+      ],
+      presets: ['@babel/preset-react']
+    }
+  )
+  const exports = {}
+  new Function('React', 'require', 'exports', code)(
+    require('react'),
+    require,
+    exports
+  )
+  const { props } = exports.default()
+  const [
+    quoted,
+    unquoted,
+    computed,
+    middle,
+    mutableId,
+    followingAttr,
+    followingSpread,
+    undefinedOverride,
+    objectSpreadOverride,
+    pureLiteral
+  ] = props.children
+  const scoped = props.className
+  t.regex(scoped, /^jsx-\d+$/)
+
+  t.is(quoted.props.title, 'Save')
+  t.is(quoted.props.className, `${scoped} primary`)
+
+  t.is(unquoted.props.title, 'Cancel')
+  t.is(unquoted.props.className, `${scoped} secondary`)
+
+  t.is(computed.props.title, 'Delete')
+  t.is(computed.props.className, `${scoped} tertiary`)
+
+  t.is(middle.props['data-a'], 'first')
+  t.is(middle.props.className, `${scoped} first`)
+  t.is(middle.props['data-b'], 'second')
+
+  t.is(mutableId.props.className, `${scoped} initial`)
+  t.is(mutableId.props.title, 'mutated')
+
+  t.is(followingAttr.props.title, 'Apply')
+  t.is(followingAttr.props.className, `${scoped} fourth`)
+
+  t.is(followingSpread.props.className, `${scoped} override`)
+  t.is(followingSpread.props['data-left'], 'kept')
+
+  t.is(undefinedOverride.props.title, 'none')
+  t.is(undefinedOverride.props.className.trim(), scoped)
+
+  t.is(objectSpreadOverride.props.className, `${scoped} override`)
+
+  t.is(pureLiteral.props.title, 'static')
+  t.is(pureLiteral.props.className, `${scoped} pure`)
+})
+
 test('generate attribute for mixed modes (global, static, dynamic)', async t => {
   const { code } = await transform('./fixtures/attribute-generation-modes.js')
   t.snapshot(code)

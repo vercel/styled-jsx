@@ -18,6 +18,36 @@ const or = (a, b) => t.logicalExpression('||', a, b)
 
 const joinSpreads = spreads => spreads.reduce((acc, curr) => or(acc, curr))
 
+const isSimpleReference = node =>
+  t.isIdentifier(node) ||
+  (t.isMemberExpression(node) &&
+    !node.computed &&
+    isSimpleReference(node.object))
+
+const hasImpureFollowingAttribute = (attributes, startIndex, scope, value) =>
+  attributes.slice(startIndex).some(attr => {
+    const node = attr.node
+    if (t.isJSXAttribute(node)) {
+      return (
+        t.isJSXExpressionContainer(node.value) &&
+        !scope.isPure(node.value.expression, true)
+      )
+    }
+
+    if (t.isJSXSpreadAttribute(node)) {
+      if (
+        t.isIdentifier(node.argument) ||
+        t.isMemberExpression(node.argument)
+      ) {
+        return !isSimpleReference(value)
+      }
+
+      return !scope.isPure(node.argument, true)
+    }
+
+    return false
+  })
+
 export const hashString = str => String(_hashString(str))
 
 export const addClassName = (path, jsxId) => {
@@ -32,31 +62,51 @@ export const addClassName = (path, jsxId) => {
     if (t.isJSXSpreadAttribute(attr)) {
       if (t.isObjectExpression(node.argument)) {
         const properties = node.argument.properties
-
-        if (
-          properties.some(
-            property => property.computed && !t.isStringLiteral(property.key)
-          )
-        ) {
-          // The key is only known at runtime. Evaluate the spread once, in place.
+        const evaluateSpreadInPlace = () => {
           const props = path.scope.generateDeclaredUidIdentifier('props')
           attr
             .get('argument')
             .replaceWith(t.assignmentExpression('=', props, node.argument))
           spreads.push(t.memberExpression(props, t.identifier('className')))
-          continue
         }
 
         const index = properties
           .map(
             property =>
               t.isObjectProperty(property) &&
-              (t.isIdentifier(property.key, { name: 'className' }) ||
+              ((!property.computed &&
+                t.isIdentifier(property.key, { name: 'className' })) ||
                 t.isStringLiteral(property.key, { value: 'className' }))
           )
           .lastIndexOf(true)
 
+        if (
+          properties.some(
+            property =>
+              t.isSpreadElement(property) ||
+              (property.computed && !t.isStringLiteral(property.key))
+          )
+        ) {
+          // The key is only known at runtime. Evaluate the spread once, in place.
+          evaluateSpreadInPlace()
+          if (~index) {
+            break
+          }
+          continue
+        }
+
         if (~index) {
+          const value = properties[index].value
+          if (
+            !path.scope.isPure(value, true) &&
+            (index < properties.length - 1 ||
+              hasImpureFollowingAttribute(attributes, i + 1, path.scope, value))
+          ) {
+            // Preserve property evaluation order for non-pure className values.
+            evaluateSpreadInPlace()
+            break
+          }
+
           className = attr.get('argument').get(`properties.${index}`)
 
           // Remove jsx spread attribute if there is only className property
