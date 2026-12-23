@@ -162,6 +162,100 @@ test('preserves sibling prop evaluation order for non-pure spread className valu
   t.is(pureLiteral.props.className, `${scoped} pure`)
 })
 
+test('invokes object spread className getters once', async t => {
+  const { code } = await transformSource(
+    `export default function render(key, counts) {
+      return <div>
+        <button className="before" {...{
+          get [key]() {
+            counts.computed++
+            return 'dynamic-' + counts.computed
+          }
+        }} />
+        <button {...{
+          prefix: 'static',
+          get className() {
+            counts.static++
+            return this.prefix + '-' + counts.static
+          }
+        }} />
+        <button {...{
+          get 'className'() {
+            counts.quoted++
+            return 'quoted-' + counts.quoted
+          }
+        }} />
+        <button {...{
+          get ['className']() {
+            counts.literal++
+            return 'literal-' + counts.literal
+          }
+        }} />
+        <button {...{
+          get className() {
+            counts.overwritten++
+            return 'stale'
+          },
+          className: 'final'
+        }} />
+        <style jsx>{'button { color: red }'}</style>
+      </div>
+    }`,
+    {
+      plugins: [
+        [plugin, { styleModule: '../src/style' }],
+        '@babel/plugin-transform-modules-commonjs'
+      ],
+      presets: ['@babel/preset-react']
+    }
+  )
+  const exports = {}
+  new Function('React', 'require', 'exports', code)(
+    require('react'),
+    require,
+    exports
+  )
+
+  for (const key of ['className', 'title']) {
+    const counts = {
+      computed: 0,
+      static: 0,
+      quoted: 0,
+      literal: 0,
+      overwritten: 0
+    }
+    const { props } = exports.default(key, counts)
+    const [
+      computed,
+      staticGetter,
+      quotedGetter,
+      literalGetter,
+      overwrittenGetter
+    ] = props.children
+    const scoped = props.className
+    t.regex(scoped, /^jsx-\d+$/)
+
+    t.is(counts.computed, 1)
+    t.is(
+      computed.props.className,
+      `${scoped} ${key === 'className' ? 'dynamic-1' : 'before'}`
+    )
+    t.is(computed.props.title, key === 'title' ? 'dynamic-1' : undefined)
+
+    t.is(counts.static, 1)
+    t.is(staticGetter.props.className, `${scoped} static-1`)
+
+    t.is(counts.quoted, 1)
+    t.is(quotedGetter.props.className, `${scoped} quoted-1`)
+
+    t.is(counts.literal, 1)
+    t.is(literalGetter.props.className, `${scoped} literal-1`)
+
+    t.is(counts.overwritten, 0)
+    t.is(overwrittenGetter.props.className, `${scoped} final`)
+  }
+})
+
 test('generate attribute for mixed modes (global, static, dynamic)', async t => {
   const { code } = await transform('./fixtures/attribute-generation-modes.js')
   t.snapshot(code)

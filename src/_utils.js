@@ -24,6 +24,13 @@ const isSimpleReference = node =>
     !node.computed &&
     isSimpleReference(node.object))
 
+const isGetter = property =>
+  t.isObjectMethod(property) && property.kind === 'get'
+
+const isStaticClassNameKey = property =>
+  (!property.computed && t.isIdentifier(property.key, { name: 'className' })) ||
+  t.isStringLiteral(property.key, { value: 'className' })
+
 const hasImpureFollowingAttribute = (attributes, startIndex, scope, value) =>
   attributes.slice(startIndex).some(attr => {
     const node = attr.node
@@ -62,21 +69,30 @@ export const addClassName = (path, jsxId) => {
     if (t.isJSXSpreadAttribute(attr)) {
       if (t.isObjectExpression(node.argument)) {
         const properties = node.argument.properties
+        const hasGetter = properties.some(isGetter)
         const evaluateSpreadInPlace = () => {
           const props = path.scope.generateDeclaredUidIdentifier('props')
+          // Materialize getters once so spreading and reading _props.className do not re-invoke them.
+          const value = hasGetter
+            ? t.callExpression(
+                t.memberExpression(
+                  t.identifier('Object'),
+                  t.identifier('assign')
+                ),
+                [t.objectExpression([]), node.argument]
+              )
+            : node.argument
           attr
             .get('argument')
-            .replaceWith(t.assignmentExpression('=', props, node.argument))
+            .replaceWith(t.assignmentExpression('=', props, value))
           spreads.push(t.memberExpression(props, t.identifier('className')))
         }
 
         const index = properties
           .map(
             property =>
-              t.isObjectProperty(property) &&
-              ((!property.computed &&
-                t.isIdentifier(property.key, { name: 'className' })) ||
-                t.isStringLiteral(property.key, { value: 'className' }))
+              (t.isObjectProperty(property) || isGetter(property)) &&
+              isStaticClassNameKey(property)
           )
           .lastIndexOf(true)
 
@@ -96,13 +112,22 @@ export const addClassName = (path, jsxId) => {
         }
 
         if (~index) {
-          const value = properties[index].value
+          const property = properties[index]
           if (
-            !path.scope.isPure(value, true) &&
-            (index < properties.length - 1 ||
-              hasImpureFollowingAttribute(attributes, i + 1, path.scope, value))
+            isGetter(property) ||
+            properties
+              .slice(0, index)
+              .some(prev => isGetter(prev) && isStaticClassNameKey(prev)) ||
+            (!path.scope.isPure(property.value, true) &&
+              (index < properties.length - 1 ||
+                hasImpureFollowingAttribute(
+                  attributes,
+                  i + 1,
+                  path.scope,
+                  property.value
+                )))
           ) {
-            // Preserve property evaluation order for non-pure className values.
+            // Preserve getter semantics and property evaluation order.
             evaluateSpreadInPlace()
             break
           }
