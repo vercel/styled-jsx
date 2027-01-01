@@ -252,3 +252,70 @@ test('splits rules for `optimizeForSpeed`', t => {
     '.jsx-123'
   )
 })
+
+test('scopes attribute selectors before pseudo-elements and pseudo-classes', t => {
+  t.is(
+    transform(
+      '.jsx-1423618563',
+      `
+        [contenteditable]::-webkit-scrollbar {
+          width: 0;
+          height: 0;
+        }
+      `
+    ),
+    '[contenteditable].jsx-1423618563::-webkit-scrollbar{width:0;height:0;}'
+  )
+
+  t.is(
+    transform('.jsx-123', '[contenteditable]:hover::before { content: ""; }'),
+    '[contenteditable].jsx-123:hover::before{content:"";}'
+  )
+
+  t.is(
+    transform('.jsx-123', "[data-foo='a:b]c']::after { content: ''; }"),
+    "[data-foo='a:b]c'].jsx-123::after{content:'';}"
+  )
+
+  t.is(
+    transform('.jsx-123', '[a].foo\\:bar::before { content: ""; }'),
+    '[a].foo\\:bar.jsx-123::before{content:"";}'
+  )
+
+  t.is(
+    transform('.jsx-123', 'div >\n  [a]::before { content: ""; }'),
+    'div.jsx-123>[a].jsx-123::before{content:"";}'
+  )
+
+  t.deepEqual(
+    transform('.jsx-123', '[contenteditable]::placeholder { color: green; }', {
+      splitRules: true
+    }),
+    [
+      '[contenteditable].jsx-123::-webkit-input-placeholder{color:green;}',
+      '[contenteditable].jsx-123::-moz-placeholder{color:green;}',
+      '[contenteditable].jsx-123:-ms-input-placeholder{color:green;}',
+      '[contenteditable].jsx-123::placeholder{color:green;}'
+    ]
+  )
+
+  t.is(
+    transform('', '[contenteditable]::-webkit-scrollbar { width: 0; }'),
+    '[contenteditable]::-webkit-scrollbar{width:0;}'
+  )
+
+  t.is(
+    transform('.jsx-123', '[a]:global(.foo) { color: red; }'),
+    '[a]:global(.foo).jsx-123{color:red;}'
+  )
+
+  t.is(
+    transform('.jsx-123', '[a]:hover.jsx-123::before { content: ""; }'),
+    '[a].jsx-123:hover.jsx-123::before{content:"";}'
+  )
+
+  t.is(
+    transform('.jsx-123', ':global([a]:hover.jsx-123) { color: red; }'),
+    '[a]:hover.jsx-123{color:red;}'
+  )
+})

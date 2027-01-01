@@ -22,6 +22,47 @@ let generator
 let filename
 let offset
 
+function findPseudoStart(part) {
+  let quote = ''
+  let bracketDepth = 0
+  let escaped = false
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]
+    if (escaped) escaped = false
+    else if (ch === '\\') escaped = true
+    else if (quote) {
+      if (ch === quote) quote = ''
+    } else if (ch === '"' || ch === "'") quote = ch
+    else if (ch === '[') bracketDepth++
+    else if (ch === ']' && bracketDepth > 0) bracketDepth--
+    else if (bracketDepth === 0 && ch === ':')
+      return part.startsWith(':global(', i) ? -1 : i
+  }
+  return -1
+}
+
+// Stylis uses NUL to separate the part that gets the scope class from a
+// pseudo-selector. Supply the missing boundary for attribute-led selectors.
+function scopeAttributePseudoPlugin(...args) {
+  const [context, , selectors] = args
+  if (context !== 1 || !Array.isArray(selectors)) return
+  for (let i = 0; i < selectors.length; i++) {
+    if (!selectors[i].includes('[') || !selectors[i].includes(':')) continue
+    let changed = false
+    const parts = selectors[i].split('\0')
+    for (let j = 0; j < parts.length; j++) {
+      const part = parts[j]
+      if (part.trim()[0] !== '[' || !part.includes(':')) continue
+      const idx = findPseudoStart(part)
+      if (idx > 0) {
+        parts[j] = `${part.slice(0, idx)}\0${part.slice(idx)}`
+        changed = true
+      }
+    }
+    if (changed) selectors[i] = parts.join('\0')
+  }
+}
+
 function sourceMapsPlugin(...args) {
   const [context, , , , line, column, length] = args
 
@@ -76,6 +117,7 @@ const splitRulesPlugin = stylisRuleSheet(rule => {
 })
 
 stylis.use(disableNestingPlugin)
+stylis.use(scopeAttributePseudoPlugin)
 stylis.use(sourceMapsPlugin)
 stylis.use(splitRulesPlugin)
 stylis.set({
